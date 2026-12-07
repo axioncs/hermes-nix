@@ -1,15 +1,35 @@
 name: update-flake-lock
+
 on:
-  schedule: [{ cron: "0 3 * * *" }]
+  schedule:
+    - cron: "17 */6 * * *" # every 6 hours (UTC)
   workflow_dispatch:
-permissions: { contents: write, pull-requests: write }
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-flake-lock
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/update-flake-lock@main
-        with:
-          inputs: llm-agents
-          pr-title: "chore: bump llm-agents (hermes-agent)"
+
+      - name: Update llm-agents
+        run: nix flake update llm-agents
+
+      - name: Check, commit and push
+        run: |
+          if git diff --quiet flake.lock; then
+            echo "No update"
+            exit 0
+          fi
+          nix flake check --no-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: bump llm-agents" flake.lock
+          git push

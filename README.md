@@ -39,7 +39,7 @@ programs.hermes-agent = {
 
 ## Updating
 
-`nix flake update llm-agents`, then rebuild. The GitHub Action only opens a PR.
+`nix flake update llm-agents`, then rebuild. A GitHub Action updates and commits `flake.lock` every 6 hours if the check passes.
 After an update: `systemctl --user restart hermes-gateway`.
 
 ## Notes
