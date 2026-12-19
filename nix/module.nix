@@ -30,12 +30,71 @@ let
 
   defaultSettings = optionalAttrs cfg.defaults.enable {
     checkpoints.enabled = true;
-    auxiliary.free_only = true;
+    auxiliary = {
+      free_only = true;
+      openrouter_model = "nvidia/nemotron-3-ultra-550b-a55b:free";
+      vision = {
+        provider = "openrouter";
+        model = "nvidia/nemotron-3.5-super-vl:free";
+      };
+    };
     stt = {
       enabled = true;
       provider = "local";
     };
     voice.gpt_live.auth = "api_key";
+    platform_toolsets = {
+      cli = [
+        "browser"
+        "clarify"
+        "code_execution"
+        "computer_use"
+        "connections"
+        "context_engine"
+        "cronjob"
+        "delegation"
+        "desktop_ui"
+        "file"
+        "image_gen"
+        "kanban"
+        "memory"
+        "project"
+        "session_search"
+        "skills"
+        "terminal"
+        "todo"
+        "tts"
+        "video"
+        "video_gen"
+        "vision"
+        "web"
+      ];
+      telegram = [
+        "browser"
+        "clarify"
+        "code_execution"
+        "computer_use"
+        "connections"
+        "context_engine"
+        "cronjob"
+        "delegation"
+        "desktop_ui"
+        "file"
+        "image_gen"
+        "kanban"
+        "memory"
+        "project"
+        "session_search"
+        "skills"
+        "terminal"
+        "todo"
+        "tts"
+        "video"
+        "video_gen"
+        "vision"
+        "web"
+      ];
+    };
     agent.disabled_toolsets = [
       "a2a"
       "bot_room"
