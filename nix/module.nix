@@ -116,18 +116,9 @@ let
     ++ optionals cfg.lsp.enable cfg.lsp.servers
     ++ optionals cfg.sandbox.enable [ pkgs.bubblewrap ];
 
-  pmUnwrapped = upstream.hermes-agent.unwrapped.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-      substituteInPlace pm/nix_admission.py \
-        --replace-fail '    path = stamp.get("pythonPath")' '    import sysconfig as _sysconfig; path = [str(Path(__file__).resolve().parent.parent), _sysconfig.get_paths()["purelib"]]'
-    '';
-  });
-
   package =
     let
-      overrides =
-        (lib.optionalAttrs (cfg.extras != null) { extras = cfg.extras; })
-        // lib.optionalAttrs cfg.pm.enable { hermes-agent-unwrapped = pmUnwrapped; };
+      overrides = lib.optionalAttrs (cfg.extras != null) { extras = cfg.extras; };
     in
     (if overrides == { } then cfg.package else cfg.package.override overrides).withPythonPackages (
       ps: cfg.extraPythonPackages ps ++ optionals cfg.browser.playwright [ ps.playwright ]
@@ -304,14 +295,6 @@ in
         type = types.bool;
         default = true;
         description = "Install bubblewrap for the bubblewrap terminal sandbox plugin.";
-      };
-    };
-
-    pm = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Patch the install stamp so hermes pm and plugin installs work under Nix.";
       };
     };
 
