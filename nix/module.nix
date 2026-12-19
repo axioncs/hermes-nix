@@ -2,26 +2,86 @@
 { config, lib, pkgs, ... }:
 
 let
-  inherit (lib) mkOption mkEnableOption mkIf mkMerge types;
+  inherit (lib) mkOption mkEnableOption mkIf mkMerge types optional optionals optionalAttrs;
   cfg = config.programs.hermes-agent;
   upstream = llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
 
   home = config.users.users.${cfg.user}.home;
   hermesHome = if cfg.hermesHome != null then cfg.hermesHome else "${home}/.hermes";
 
+  cuaDriver = pkgs.callPackage ./cua-driver.nix { };
+
+  screenPackages = with pkgs; [
+    tigervnc
+    xfwm4
+    xfce4-panel
+    xfdesktop
+    xfce4-settings
+    xfce4-terminal
+    dbus
+    xauth
+    xdpyinfo
+    xsetroot
+    xprop
+    setxkbmap
+    xset
+    dejavu_fonts
+  ];
+
+  defaultSettings = optionalAttrs cfg.defaults.enable {
+    checkpoints.enabled = true;
+    auxiliary.free_only = true;
+    stt = {
+      enabled = true;
+      provider = "local";
+    };
+    voice.gpt_live.auth = "api_key";
+    agent.disabled_toolsets = [
+      "a2a"
+      "bot_room"
+      "discord"
+      "discord_admin"
+      "feishu_doc"
+      "feishu_drive"
+      "homeassistant"
+      "setup"
+      "x_search"
+      "yuanbao"
+    ];
+  };
+
+  allExtraPackages =
+    cfg.extraPackages
+    ++ optionals cfg.computerUse.enable [ cuaDriver ]
+    ++ optionals cfg.screen.enable screenPackages
+    ++ optionals cfg.lsp.enable cfg.lsp.servers
+    ++ optionals cfg.sandbox.enable [ pkgs.bubblewrap ];
+
+  pmUnwrapped = upstream.hermes-agent.unwrapped.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace pm/nix_admission.py \
+        --replace-fail '    path = stamp.get("pythonPath")' '    import sysconfig as _sysconfig; path = [str(Path(__file__).resolve().parent.parent), _sysconfig.get_paths()["purelib"]]'
+    '';
+  });
+
   package =
     let
-      base =
-        if cfg.extras != null
-        then cfg.package.override { extras = cfg.extras; }
-        else cfg.package;
+      overrides =
+        (lib.optionalAttrs (cfg.extras != null) { extras = cfg.extras; })
+        // lib.optionalAttrs cfg.pm.enable { hermes-agent-unwrapped = pmUnwrapped; };
     in
-    base.withPythonPackages cfg.extraPythonPackages;
+    (if overrides == { } then cfg.package else cfg.package.override overrides).withPythonPackages (
+      ps: cfg.extraPythonPackages ps ++ optionals cfg.browser.playwright [ ps.playwright ]
+    );
 
   chromiumExe = "/run/current-system/sw/bin/${cfg.browser.package.meta.mainProgram}";
 
   settings = lib.recursiveUpdate
-    (lib.optionalAttrs cfg.browser.enable { browser.executable_path = chromiumExe; })
+    (
+      lib.recursiveUpdate
+        (lib.optionalAttrs cfg.browser.enable { browser.executable_path = chromiumExe; })
+        defaultSettings
+    )
     cfg.settings;
 
   settingsJson = pkgs.writeText "hermes-settings.json" (builtins.toJSON settings);
@@ -62,8 +122,12 @@ let
     PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
   };
 
+  cuaEnv = lib.optionalAttrs cfg.computerUse.enable {
+    HERMES_CUA_DRIVER_CMD = "${cuaDriver}/bin/cua-driver";
+  };
+
   servicePath = [ package pkgs.bash pkgs.git ]
-    ++ cfg.extraPackages
+    ++ allExtraPackages
     ++ [
       hermesHome
       "${home}/.local"
@@ -136,12 +200,77 @@ in
       playwright = mkOption {
         type = types.bool;
         default = true;
-        description = "Export PLAYWRIGHT_BROWSERS_PATH for skills that use Playwright.";
+        description = "Export PLAYWRIGHT_BROWSERS_PATH and install the Playwright Python package.";
+      };
+    };
+
+    computerUse = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Install cua-driver and set HERMES_CUA_DRIVER_CMD.";
+      };
+    };
+
+    screen = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Install the Agent Screen runtime (Xvnc + Xfce core + X tools).";
+      };
+    };
+
+    lsp = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Put language servers on PATH for Hermes LSP diagnostics.";
+      };
+      servers = mkOption {
+        type = types.listOf types.package;
+        default = with pkgs; [
+          rust-analyzer
+          ty
+          pyright
+          yaml-language-server
+          bash-language-server
+          shellcheck
+        ];
+        description = "Language server packages resolved by Hermes via PATH.";
+      };
+    };
+
+    sandbox = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Install bubblewrap for the bubblewrap terminal sandbox plugin.";
+      };
+    };
+
+    pm = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Patch the install stamp so hermes pm and plugin installs work under Nix.";
+      };
+    };
+
+    defaults = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Apply Hermes defaults (checkpoints, free-only auxiliary, local STT, toolset list); user settings override.";
       };
     };
 
     gateway = {
       enable = mkEnableOption "the messaging gateway as a systemd user service";
+      replace = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Pass --replace so the unit takes ownership from a manual/on-demand gateway.";
+      };
       environmentFiles = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -157,9 +286,10 @@ in
       environment.systemPackages = [ package ]
         ++ lib.optional cfg.desktop.enable (upstream.hermes-desktop.override { hermes-agent = package; })
         ++ lib.optional cfg.browser.enable cfg.browser.package
-        ++ cfg.extraPackages;
+        ++ allExtraPackages;
 
       environment.variables = playwrightEnv
+        // cuaEnv
         // lib.optionalAttrs (cfg.hermesHome != null) { HERMES_HOME = cfg.hermesHome; };
 
       system.userActivationScripts.hermes-config.text = ''
@@ -185,10 +315,10 @@ in
         environment = {
           HERMES_HOME = hermesHome;
           HERMES_SUPERVISED_CHILD = "1";
-        } // playwrightEnv;
+        } // playwrightEnv // cuaEnv;
         serviceConfig = {
           Type = "simple";
-          ExecStart = "${package}/bin/hermes gateway run";
+          ExecStart = "${package}/bin/hermes gateway run${lib.optionalString cfg.gateway.replace " --replace"}";
           ExecReload = "${pkgs.coreutils}/bin/kill -USR1 $MAINPID";
           WorkingDirectory = "-${hermesHome}";
           EnvironmentFile = map (f: "-" + f) cfg.gateway.environmentFiles;
